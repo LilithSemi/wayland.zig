@@ -111,84 +111,32 @@ pub const Connection = struct {
         self.* = undefined;
     }
 
-    /// Send a raw wire-format message to the compositor.
-    ///
-    /// Writes the socket fd directly (looping over partial writes). A buffered
-    /// std.Io writer is not used here: the out-of-band fd send for
-    /// wl_shm.create_pool (shm.sendFd) writes the same fd via sendmsg, and a
-    /// separate buffered writer could reorder bytes relative to it.
+    /// Send without buffering so fd-bearing writes cannot overtake this message.
     pub fn sendMessage(self: *Connection, buf: []const u8) !void {
-        const fd = self.stream.socket.handle;
-        var off: usize = 0;
-        while (off < buf.len) {
-            // std.posix.write was removed in 0.16. Call std.os.linux, not
-            // std.posix.system: that alias becomes std.c when the consumer links
-            // libc, and std.c returns isize with a separate errno.
-            const rc = std.os.linux.write(fd, buf.ptr + off, buf.len - off);
-            switch (std.os.linux.errno(rc)) {
-                .SUCCESS => off += @intCast(rc),
-                .INTR => {},
-                else => return error.WriteFailed,
-            }
-        }
+        var writer = self.stream.writer(self.io, &.{});
+        try writer.interface.writeAll(buf);
     }
 
-    /// Read exactly `out.len` bytes from the compositor, looping over partial
-    /// reads.
-    ///
-    /// Reads the fd directly rather than through a buffered std.Io reader.
-    /// libwayland keeps a persistent ring buffer and never discards data; a
-    /// fresh buffered reader per call would over-read a batched header+body
-    /// into its private buffer, return only the requested bytes, then drop the
-    /// remainder - making the next read block forever. Exact-length direct
-    /// reads leave any extra bytes in the kernel socket buffer for the next
-    /// call, so nothing is lost.
+    /// Read only the requested bytes so a header read leaves its body queued.
+    /// Keep ancillary descriptors in arrival order for the Wayland decoder.
     pub fn recvBytes(self: *Connection, out: []u8) !usize {
-        const linux = std.os.linux;
-        const fd = self.stream.socket.handle;
+        const net = std.Io.net;
         var total: usize = 0;
         while (total < out.len) {
-            // recvmsg (not read) so we also pick up any SCM_RIGHTS fds the
-            // compositor attaches to a message (read() silently drops them).
-            var iov = std.posix.iovec{ .base = out.ptr + total, .len = out.len - total };
-            var cmsg_buf: [256]u8 align(8) = undefined;
-            var msg = linux.msghdr{
-                .name = null,
-                .namelen = 0,
-                .iov = @ptrCast(&iov),
-                .iovlen = 1,
-                .control = &cmsg_buf,
-                .controllen = cmsg_buf.len,
-                .flags = 0,
-            };
-            const rc = linux.recvmsg(fd, &msg, 0);
-            switch (std.os.linux.errno(rc)) {
-                .SUCCESS => {},
-                .INTR => continue,
-                else => return error.ReadFailed,
+            var data = [_][]u8{out[total..]};
+            var control: [256]u8 align(net.cmsg_align) = undefined;
+            const result = try self.stream.readWithControl(self.io, &data, &control);
+            var messages: net.cmsg.Iterator = .{ .control = control[0..result.control_len] };
+            while (messages.next()) |message| {
+                if (message.header.level != std.posix.SOL.SOCKET or message.header.type != std.posix.SCM.RIGHTS) continue;
+                const count = message.data.len / @sizeOf(std.posix.fd_t);
+                const fds: [*]align(1) const std.posix.fd_t = @ptrCast(message.data.ptr);
+                for (fds[0..count]) |fd| self.recv.push(fd);
             }
-            const n: usize = @intCast(rc);
-            if (n == 0) break; // peer closed the connection
-            self.collectFds(&msg);
-            total += n;
+            if (result.data_len == 0) break;
+            total += result.data_len;
         }
         return total;
-    }
-
-    /// Pull any SCM_RIGHTS fds out of a recvmsg control buffer into the queue.
-    fn collectFds(self: *Connection, msg: *const std.os.linux.msghdr) void {
-        const Cmsghdr = std.os.linux.cmsghdr;
-        const hdr_size = @sizeOf(Cmsghdr);
-        if (msg.controllen < hdr_size) return;
-        const cmsg: *const Cmsghdr = @ptrCast(@alignCast(msg.control.?));
-        if (cmsg.level != std.posix.SOL.SOCKET or cmsg.type != std.posix.SCM.RIGHTS) return;
-        const base: [*]const u8 = @ptrCast(msg.control.?);
-        const nfds = (cmsg.len - hdr_size) / @sizeOf(std.posix.fd_t);
-        var i: usize = 0;
-        while (i < nfds) : (i += 1) {
-            const p: *align(1) const std.posix.fd_t = @ptrCast(base + hdr_size + i * @sizeOf(std.posix.fd_t));
-            self.recv.push(p.*); // FdQueue closes on overflow rather than leaking
-        }
     }
 };
 
@@ -197,6 +145,7 @@ pub const ConnectError = std.Io.net.UnixAddress.ConnectError || error{
     NameTooLong,
     NoDisplayPath,
     OutOfMemory,
+    InvalidInheritedSocket,
 };
 
 /// Connect to the Wayland compositor.
@@ -212,6 +161,34 @@ pub fn connect(
 ) ConnectError!Connection {
     const addr = std.Io.net.UnixAddress.init(socket_path) catch return error.NameTooLong;
     const stream = try addr.connect(io);
+    return connectStream(allocator, io, stream);
+}
+
+/// Prefer the connected descriptor in WAYLAND_SOCKET over a display path.
+/// Once validated, the inherited descriptor is consumed by this call.
+pub fn connectEnvironment(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    environ_map: *const std.process.Environ.Map,
+) ConnectError!Connection {
+    if (environ_map.get("WAYLAND_SOCKET")) |value| {
+        const posix = std.posix;
+        const fd = std.fmt.parseInt(posix.fd_t, value, 10) catch return error.InvalidInheritedSocket;
+        if (fd < 0) return error.InvalidInheritedSocket;
+        var peer: posix.sockaddr.storage = undefined;
+        var len: posix.socklen_t = @sizeOf(@TypeOf(peer));
+        posix.getpeername(fd, @ptrCast(&peer), &len) catch return error.InvalidInheritedSocket;
+        if (peer.family != posix.AF.UNIX) return error.InvalidInheritedSocket;
+        if (posix.errno(posix.system.fcntl(fd, posix.F.SETFD, @as(c_int, posix.FD_CLOEXEC))) != .SUCCESS)
+            return error.InvalidInheritedSocket;
+        return connectStream(allocator, io, .{ .socket = .{ .handle = fd, .address = undefined } });
+    }
+
+    var path_buf: [4096]u8 = undefined;
+    return connect(allocator, io, try resolveSocketPath(environ_map, &path_buf));
+}
+
+fn connectStream(allocator: std.mem.Allocator, io: std.Io, stream: std.Io.net.Stream) error{OutOfMemory}!Connection {
     errdefer stream.close(io);
 
     const read_buf = try allocator.alloc(u8, 4096);
@@ -559,6 +536,8 @@ test "build wl_shm_pool.create_buffer wire message" {
 }
 
 test "cmsghdr SCM_RIGHTS layout for one fd" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     // A cmsghdr for one i32 fd on Linux:
     // len = @sizeOf(cmsghdr) + @sizeOf(i32)
     // level = SOL.SOCKET = 1

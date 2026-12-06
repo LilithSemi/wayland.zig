@@ -164,6 +164,8 @@ fn socketpair() ![2]i32 {
 }
 
 test "argument: marshal then demarshal a usu (global) message round-trips" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const allocator = testing.allocator;
     const pair = try socketpair();
     var a = Connection.init(pair[0]);
@@ -195,6 +197,8 @@ test "argument: marshal then demarshal a usu (global) message round-trips" {
 }
 
 test "argument: marshal then demarshal a bind (usun) request" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const allocator = testing.allocator;
     const pair = try socketpair();
     var a = Connection.init(pair[0]);
@@ -225,6 +229,8 @@ test "argument: marshal then demarshal a bind (usun) request" {
 }
 
 test "argument: error (ous) message round-trips with object and message" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const allocator = testing.allocator;
     const pair = try socketpair();
     var a = Connection.init(pair[0]);
@@ -253,6 +259,8 @@ test "argument: error (ous) message round-trips with object and message" {
 }
 
 test "argument: fd travels out-of-band (h not in the data stream)" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const allocator = testing.allocator;
     const pair = try socketpair();
     var a = Connection.init(pair[0]);
@@ -284,11 +292,9 @@ test "argument: fd travels out-of-band (h not in the data stream)" {
 
 test "argument: mismatched arg variant is rejected" {
     const allocator = testing.allocator;
-    const pair = try socketpair();
-    var a = Connection.init(pair[0]);
-    defer a.close();
-    _ = linux.close(pair[1]);
+    var a = Connection.init(-1);
 
     const args = [_]Argument{.{ .int = -1 }}; // 'u' expects .uint
     try testing.expectError(error.SignatureArgMismatch, marshal(&a, allocator, 1, 0, "u", &args));
+    try testing.expectEqual(@as(usize, 0), a.pendingOut());
 }

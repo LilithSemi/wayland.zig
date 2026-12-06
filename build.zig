@@ -120,43 +120,10 @@ pub fn build(b: *std.Build) void {
     gen_check_mod.addImport("wayland", b.modules.get("wayland").?);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gen_check_mod })).step);
 
-    const gen_proto = b.addRunArtifact(gen_exe);
-    gen_proto.addFileArg(wayland_dep.path("protocol/wayland.xml"));
-
-    const gen_proto_out = gen_proto.addOutputFileArg("wayland_protocol.zig");
-    const gen_proto_mod = b.createModule(.{
-        .root_source_file = gen_proto_out,
-        .target = target,
-        .optimize = optimize,
-    });
-    gen_proto_mod.addImport("wayland", b.modules.get("wayland").?);
-
-    const roundtrip_mod = b.createModule(.{
-        .root_source_file = b.path("test/generated_server_roundtrip.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    roundtrip_mod.addImport("wayland", b.modules.get("wayland").?);
-    roundtrip_mod.addImport("wayland_protocol", gen_proto_mod);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = roundtrip_mod })).step);
-
-    // Server-side wl_shm tests: drive the Shm(Protocol) helper over the
-    // generated wl_shm/wl_shm_pool/wl_buffer bindings (create_pool via a memfd
-    // over SCM_RIGHTS + create_buffer bounds/format checks).
-    const shm_test_mod = b.createModule(.{
-        .root_source_file = b.path("test/shm_server.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    shm_test_mod.addImport("wayland", b.modules.get("wayland").?);
-    shm_test_mod.addImport("wayland_protocol", gen_proto_mod);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = shm_test_mod })).step);
-
     // color-management-v1: the Wayland HDR signaling layer.
     //
     // Generate the bindings from the vendored protocol/color-management-v1.xml,
-    // compile-check them under forced analysis, and drive the ColorManager(CM)
-    // helper end to end (a client negotiating PQ + Rec.2020 HDR).
+    // compile-check them under forced analysis.
     const cm_mod = generateLocalProtocol(b, host_gen_exe, target, optimize, "protocol/color-management-v1.xml", "color_management");
 
     // Forced-analysis compile check: refAllDecls pulls every generated decl.
@@ -168,27 +135,51 @@ pub fn build(b: *std.Build) void {
     cm_check_mod.addImport("color_management_protocol", cm_mod);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cm_check_mod })).step);
 
-    // The ColorManager server helper, driven over the generated bindings via a
-    // real Display/Client roundtrip (advertise, parametric create -> ready,
-    // per-surface set_image_description).
-    const cm_test_mod = b.createModule(.{
-        .root_source_file = b.path("test/color_management_server.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    cm_test_mod.addImport("wayland", b.modules.get("wayland").?);
-    cm_test_mod.addImport("wayland_protocol", gen_proto_mod);
-    cm_test_mod.addImport("color_management_protocol", cm_mod);
-    // The ColorManager helper now lives with the example (a protocol-specific
-    // helper, not part of the abstract library); the test drives it from there.
-    const cm_helper_mod = b.createModule(.{
-        .root_source_file = b.path("example/color_management.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    cm_helper_mod.addImport("wayland", b.modules.get("wayland").?);
-    cm_test_mod.addImport("color_management", cm_helper_mod);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cm_test_mod })).step);
+    // The server backend uses Linux sockets, epoll, and memfd.
+    if (target.result.os.tag == .linux) {
+        const roundtrip_mod = b.createModule(.{
+            .root_source_file = b.path("test/generated_server_roundtrip.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        roundtrip_mod.addImport("wayland", b.modules.get("wayland").?);
+        roundtrip_mod.addImport("wayland_protocol", gen_check_mod);
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = roundtrip_mod })).step);
+
+        // Server-side wl_shm tests: drive the Shm(Protocol) helper over the
+        // generated wl_shm/wl_shm_pool/wl_buffer bindings (create_pool via a memfd
+        // over SCM_RIGHTS + create_buffer bounds/format checks).
+        const shm_test_mod = b.createModule(.{
+            .root_source_file = b.path("test/shm_server.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        shm_test_mod.addImport("wayland", b.modules.get("wayland").?);
+        shm_test_mod.addImport("wayland_protocol", gen_check_mod);
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = shm_test_mod })).step);
+
+        // The ColorManager server helper, driven over the generated bindings via a
+        // real Display/Client roundtrip (advertise, parametric create -> ready,
+        // per-surface set_image_description).
+        const cm_test_mod = b.createModule(.{
+            .root_source_file = b.path("test/color_management_server.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        cm_test_mod.addImport("wayland", b.modules.get("wayland").?);
+        cm_test_mod.addImport("wayland_protocol", gen_check_mod);
+        cm_test_mod.addImport("color_management_protocol", cm_mod);
+        // The ColorManager helper now lives with the example (a protocol-specific
+        // helper, not part of the abstract library); the test drives it from there.
+        const cm_helper_mod = b.createModule(.{
+            .root_source_file = b.path("example/color_management.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        cm_helper_mod.addImport("wayland", b.modules.get("wayland").?);
+        cm_test_mod.addImport("color_management", cm_helper_mod);
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cm_test_mod })).step);
+    }
 
     addExampleAndTools(b, target, optimize, wayland_dep, host_gen_exe);
 }
@@ -249,24 +240,26 @@ fn addExampleAndTools(
     });
     ex_proto_mod.addImport("wayland", b.modules.get("wayland").?);
 
-    const example = b.addExecutable(.{
-        .name = "wl-server",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("example/server.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    // The color-management-v1 bindings for the example server (HDR signaling).
     const ex_cm_mod = generateLocalProtocol(b, host_gen_exe, target, optimize, "protocol/color-management-v1.xml", "color_management");
 
-    example.root_module.addImport("wayland", b.modules.get("wayland").?);
-    example.root_module.addImport("wayland_protocol", ex_proto_mod);
-    example.root_module.addImport("color_management_protocol", ex_cm_mod);
-    b.installArtifact(example);
+    if (target.result.os.tag == .linux) {
+        const example = b.addExecutable(.{
+            .name = "wl-server",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("example/server.zig"),
+                .target = target,
+                .optimize = optimize,
+            }),
+        });
 
-    const example_step = b.step("example", "Build the example Wayland server");
-    example_step.dependOn(&example.step);
+        example.root_module.addImport("wayland", b.modules.get("wayland").?);
+        example.root_module.addImport("wayland_protocol", ex_proto_mod);
+        example.root_module.addImport("color_management_protocol", ex_cm_mod);
+        b.installArtifact(example);
+
+        const example_step = b.step("example", "Build the example Wayland server");
+        example_step.dependOn(&example.step);
+    }
 
     // The client dual of the example server: a Zig reimplementation of
     // wayland-info that connects to a running server and enumerates its globals

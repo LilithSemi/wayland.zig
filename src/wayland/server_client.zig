@@ -568,6 +568,8 @@ fn setNonblock(fd: i32) void {
 const testing = std.testing;
 
 test "Client object map: id ranges and lookups" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const Display2 = @import("display.zig").Display;
     const d = try Display2.create(testing.allocator);
     defer d.destroy();

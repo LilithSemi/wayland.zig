@@ -412,6 +412,8 @@ fn makeListenSocket(path: []const u8) DisplayError!i32 {
 const testing = std.testing;
 
 test "Display: create, serial counter, destroy" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const d = try Display.create(testing.allocator);
     defer d.destroy();
 
@@ -424,6 +426,8 @@ test "Display: create, serial counter, destroy" {
 }
 
 test "Display: addSocketAuto binds in a temp runtime dir" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;

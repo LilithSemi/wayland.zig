@@ -243,7 +243,7 @@ pub const EventLoop = struct {
         data: ?*anyopaque,
     ) EventLoopError!*EventSource {
         var mask = linux.sigemptyset();
-        linux.sigaddset(&mask, @enumFromInt(@as(u32, @intCast(signum))));
+        linux.sigaddset(&mask, @fromBackingInt(@intCast(@as(u32, @intCast(signum)))));
         const rc = linux.signalfd(-1, &mask, linux.SFD.CLOEXEC);
         if (std.os.linux.errno(rc) != .SUCCESS) return error.SignalfdCreateFailed;
         const fd: i32 = @intCast(rc);
@@ -374,6 +374,8 @@ const FdCtx = struct {
 };
 
 test "EventLoop addFd: eventfd write triggers callback" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const loop = try EventLoop.create(testing.allocator);
     defer loop.destroy();
 
@@ -398,6 +400,8 @@ test "EventLoop addFd: eventfd write triggers callback" {
 }
 
 test "EventLoop getFd returns a valid epoll fd" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const loop = try EventLoop.create(testing.allocator);
     defer loop.destroy();
     try testing.expect(loop.getFd() >= 0);
@@ -415,6 +419,8 @@ const TimerCtx = struct {
 };
 
 test "EventLoop addTimer fires after the delay" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const loop = try EventLoop.create(testing.allocator);
     defer loop.destroy();
 
@@ -441,6 +447,8 @@ const IdleCtx = struct {
 };
 
 test "EventLoop addIdle runs exactly once on the next dispatch" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const loop = try EventLoop.create(testing.allocator);
     defer loop.destroy();
 
@@ -459,6 +467,8 @@ test "EventLoop addIdle runs exactly once on the next dispatch" {
 }
 
 test "EventLoop eventSourceRemove stops further callbacks" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const loop = try EventLoop.create(testing.allocator);
     defer loop.destroy();
 

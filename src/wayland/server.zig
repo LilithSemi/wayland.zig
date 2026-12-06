@@ -98,6 +98,8 @@ fn sendGetRegistry(fd: i32, new_id: u32) !void {
 }
 
 test "server: client connect, get_registry route, clean disconnect" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -236,6 +238,8 @@ fn readEvent(d: *Display, fd: i32, out: []u8) !usize {
 }
 
 test "server: get_registry advertises a global, bind + sync + error roundtrip" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
