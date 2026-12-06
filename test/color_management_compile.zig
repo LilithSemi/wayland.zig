@@ -29,11 +29,11 @@ test "color-management-v1 bindings compile under forced analysis" {
 
 test "color-management-v1 HDR enum values are correct" {
     // The HDR transfer functions + primaries a client negotiates.
-    try std.testing.expectEqual(@as(u32, 11), @intFromEnum(cm.WpColorManagerV1.TransferFunction.st2084_pq));
-    try std.testing.expectEqual(@as(u32, 13), @intFromEnum(cm.WpColorManagerV1.TransferFunction.hlg));
-    try std.testing.expectEqual(@as(u32, 6), @intFromEnum(cm.WpColorManagerV1.Primaries.bt2020));
-    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(cm.WpColorManagerV1.Feature.parametric));
-    try std.testing.expectEqual(@as(u32, 0), @intFromEnum(cm.WpColorManagerV1.RenderIntent.perceptual));
+    try std.testing.expectEqual(@as(u32, 11), @backingInt(cm.WpColorManagerV1.TransferFunction.st2084_pq));
+    try std.testing.expectEqual(@as(u32, 13), @backingInt(cm.WpColorManagerV1.TransferFunction.hlg));
+    try std.testing.expectEqual(@as(u32, 6), @backingInt(cm.WpColorManagerV1.Primaries.bt2020));
+    try std.testing.expectEqual(@as(u32, 1), @backingInt(cm.WpColorManagerV1.Feature.parametric));
+    try std.testing.expectEqual(@as(u32, 0), @backingInt(cm.WpColorManagerV1.RenderIntent.perceptual));
 
     // The since=2 events exist as senders.
     try std.testing.expect(@hasDecl(cm.WpImageDescriptionV1, "sendReady2"));

@@ -469,6 +469,8 @@ fn memfd(size: usize) !posix.fd_t {
 }
 
 test "shm Pool: map a memfd, refcount, resize, unref" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const fd = try memfd(4096);
     const pool = try Pool.create(testing.allocator, fd, 4096);
     try testing.expectEqual(@as(usize, 4096), pool.size);
@@ -495,6 +497,8 @@ test "shm Pool: map a memfd, refcount, resize, unref" {
 }
 
 test "shm Pool: resize never shrinks" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const fd = try memfd(8192);
     const pool = try Pool.create(testing.allocator, fd, 8192);
     defer pool.unref();

@@ -23,7 +23,17 @@ fn refDeep(comptime T: type) void {
     }
 }
 
-test "every wayland declaration compiles" {
+test "wayland declarations compile on supported targets" {
+    if (@import("builtin").os.tag != .linux) {
+        // The client and protocol layer are portable. The server, raw
+        // Connection transport, and shm helpers depend on Linux syscalls.
+        inline for (.{
+            wayland.client,   wayland.wire,  wayland.fixed, wayland.interface,
+            wayland.argument, wayland.array, wayland.list,  wayland.signal,
+        }) |namespace| refDeep(namespace);
+        return;
+    }
+
     refDeep(wayland);
     inline for (@typeInfo(wayland).@"struct".decl_names) |decl_name| {
         const namespace = @field(wayland, decl_name);

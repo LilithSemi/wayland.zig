@@ -326,6 +326,8 @@ fn socketpair() ![2]i32 {
 }
 
 test "connection: queue + flush + read frames a message" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const pair = try socketpair();
     var a = Connection.init(pair[0]);
     var b = Connection.init(pair[1]);
@@ -356,6 +358,8 @@ test "connection: queue + flush + read frames a message" {
 }
 
 test "connection: SCM_RIGHTS fd round-trip" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const pair = try socketpair();
     var a = Connection.init(pair[0]);
     var b = Connection.init(pair[1]);
@@ -390,6 +394,8 @@ test "connection: SCM_RIGHTS fd round-trip" {
 }
 
 test "connection: peek returns null until a full message is buffered" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     const pair = try socketpair();
     var a = Connection.init(pair[0]);
     var b = Connection.init(pair[1]);

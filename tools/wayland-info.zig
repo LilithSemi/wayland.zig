@@ -8,8 +8,8 @@
 //! wayland.xml bindings are generated and imported here as `wlp`.
 //!
 //! Flow (mirrors the real wayland-info):
-//!   1. connect to $WAYLAND_DISPLAY (absolute, else under $XDG_RUNTIME_DIR;
-//!      default wayland-0).
+//!   1. use $WAYLAND_SOCKET if inherited, or connect to $WAYLAND_DISPLAY
+//!      (absolute, else under $XDG_RUNTIME_DIR; default wayland-0).
 //!   2. wl_display.get_registry, then wl_display.sync; pump events until the
 //!      sync wl_callback.done fires - that marks the end of the initial global
 //!      burst (a roundtrip). Every wl_registry.global is collected.
@@ -149,7 +149,7 @@ const Enumerator = struct {
         const iface = ev.interface;
         // wl_callback.done ends the roundtrip.
         if (iface == &wlp.WlCallback.interface and ev.object_id == self.sync_callback_id) {
-            if (ev.opcode == @intFromEnum(wlp.WlCallback.EventOpcode.done)) {
+            if (ev.opcode == @backingInt(wlp.WlCallback.EventOpcode.done)) {
                 self.sync_done = true;
                 self.imap.remove(self.sync_callback_id);
             }
@@ -157,7 +157,7 @@ const Enumerator = struct {
         }
         // wl_display events (error / delete_id).
         if (iface == &wlp.WlDisplay.interface) {
-            if (ev.opcode == @intFromEnum(wlp.WlDisplay.EventOpcode.@"error")) {
+            if (ev.opcode == @backingInt(wlp.WlDisplay.EventOpcode.@"error")) {
                 std.debug.print("server error on object {d}: code {d}: {s}\n", .{
                     ev.args[0].object orelse 0, ev.args[1].uint, ev.args[2].string orelse "",
                 });
@@ -167,7 +167,7 @@ const Enumerator = struct {
         }
         // wl_registry.global / global_remove.
         if (iface == &wlp.WlRegistry.interface) {
-            if (ev.opcode == @intFromEnum(wlp.WlRegistry.EventOpcode.global)) {
+            if (ev.opcode == @backingInt(wlp.WlRegistry.EventOpcode.global)) {
                 const name = ev.args[0].uint;
                 const ifc = ev.args[1].string orelse return;
                 const ver = ev.args[2].uint;
@@ -178,7 +178,7 @@ const Enumerator = struct {
         }
         // wl_shm.format.
         if (iface == &wlp.WlShm.interface) {
-            if (ev.opcode == @intFromEnum(wlp.WlShm.EventOpcode.format)) {
+            if (ev.opcode == @backingInt(wlp.WlShm.EventOpcode.format)) {
                 try self.shm_formats.append(self.allocator, ev.args[0].uint);
             }
             return;
@@ -191,7 +191,7 @@ const Enumerator = struct {
         }
         // wp_color_manager_v1 supported_* HDR advertisement burst.
         if (iface == &cmp.WpColorManagerV1.interface) {
-            switch (@as(cmp.WpColorManagerV1.EventOpcode, @enumFromInt(ev.opcode))) {
+            switch (@as(cmp.WpColorManagerV1.EventOpcode, @fromBackingInt(@intCast(ev.opcode)))) {
                 .supported_intent => try self.cm_intents.append(self.allocator, ev.args[0].uint),
                 .supported_feature => try self.cm_features.append(self.allocator, ev.args[0].uint),
                 .supported_tf_named => try self.cm_tfs.append(self.allocator, ev.args[0].uint),
@@ -203,7 +203,7 @@ const Enumerator = struct {
         // wl_seat capabilities / name.
         if (iface == &wlp.WlSeat.interface) {
             const seat = self.findSeat(ev.object_id) orelse return;
-            switch (@as(wlp.WlSeat.EventOpcode, @enumFromInt(ev.opcode))) {
+            switch (@as(wlp.WlSeat.EventOpcode, @fromBackingInt(@intCast(ev.opcode)))) {
                 .capabilities => seat.caps = ev.args[0].uint,
                 .name => {
                     const s = ev.args[0].string orelse "";
@@ -218,7 +218,7 @@ const Enumerator = struct {
 };
 
 fn handleOutputEvent(out: *OutputInfo, ev: client.DecodedEvent) !void {
-    switch (@as(wlp.WlOutput.EventOpcode, @enumFromInt(ev.opcode))) {
+    switch (@as(wlp.WlOutput.EventOpcode, @fromBackingInt(@intCast(ev.opcode)))) {
         .geometry => {
             out.has_geometry = true;
             out.x = ev.args[0].int;
@@ -298,16 +298,8 @@ pub fn main(init: std.process.Init) !void {
     var ew = std.Io.File.stderr().writer(io, &stderr_buf);
     const err = &ew.interface;
 
-    // Resolve the socket path from the environment map (libc-free: no getenv).
-    var path_buf: [4096]u8 = undefined;
-    const socket_path = client.resolveSocketPath(init.environ_map, &path_buf) catch |e| {
-        try err.print("wayland-info: cannot determine the Wayland socket: {s}\n", .{@errorName(e)});
-        try err.flush();
-        std.process.exit(1);
-    };
-
-    var conn = client.connect(gpa, io, socket_path) catch |e| {
-        try err.print("wayland-info: failed to connect to '{s}': {s}\n", .{ socket_path, @errorName(e) });
+    var conn = client.connectEnvironment(gpa, io, init.environ_map) catch |e| {
+        try err.print("wayland-info: failed to connect to the compositor: {s}\n", .{@errorName(e)});
         try err.flush();
         std.process.exit(1);
     };
